@@ -2,16 +2,26 @@ import { atom, read, update } from 'claude-code'
 import type { PromptSubmitInput, Register } from 'claude-code'
 
 import { classify } from '../src/core/classify.js'
-import { availableFrom, resolveModel } from '../src/core/models.js'
+import {
+  availableFrom,
+  exactModel,
+  familyOf as family,
+  modelLabel,
+  normalModel,
+  parseModel,
+  resolveModel,
+  sameModel,
+  sendable,
+  versionChoices,
+} from '../src/core/models.js'
 import { clean, fingerprint } from '../src/core/safe.js'
 import type { Config, Live, ModelTally, Place, Route, Setup, Tally } from '../types'
 import {
   EFFORT_LIST,
-  MODEL_COLOR,
   MODEL_LIST,
   MODEL_NAME,
   ROLE_LIST,
-  family,
+  colorOf,
   loadConfig,
   meter,
   saveConfig,
@@ -40,11 +50,13 @@ const base = atom({ plugin: 'model-router', key: 'base' } as const, null)
 const tab = atom({ plugin: 'model-router', key: 'tab' } as const, 'now')
 /** Model families the account can pick, from the /config "model" row; null = unknown (all usable). */
 const available = atom({ plugin: 'model-router', key: 'available' } as const, null)
-/** A switch Claude asked for with its switch_model tool: the model the rest of this turn runs on. */
-/** Requests and tokens per model family this session, from every response (subagents included). */
+/** Requests and tokens per model version this session, from every response (subagents included). */
 const tally = atom({ plugin: 'model-router', key: 'tally' } as const, null, { shape: 'tally-1' })
+/** Per family, the version that answered its name ("opus" → "5.6"): what Claude Code takes the latest to be. */
+const latest = atom({ plugin: 'model-router', key: 'latest' } as const, null)
 /** Steps this turn in which Fable edited files. */
 const fableEdits = atom({ plugin: 'model-router', key: 'fableEdits' } as const, 0)
+/** A switch Claude asked for with its switch_model tool: the model the rest of this turn runs on. */
 const switched = atom({ plugin: 'model-router', key: 'switched' } as const, null, { shape: 'switched-1' })
 
 /** The active setup; an own key only, so a name like toString never reaches Object.prototype. */
@@ -77,16 +89,20 @@ async function edit($: any, fn: (cfg: Config) => Config) {
   await update($, config, () => cfg)
 }
 
+/** The first task on `model`, else the first on another version of it. */
+function roleOn(setup: Setup, model: string) {
+  return ROLE_LIST.find(r => slotIn(setup, r)?.model === model) ?? ROLE_LIST.find(r => family(slotIn(setup, r)?.model) === family(model))
+}
+
 /**
  * Pinned to a model (or, when the account cannot use it, its fallback): the effort of the first
  * task that runs on that model, else high.
  */
 function pinRoute(setup: Setup, pinned: string, avail: readonly string[] | null): Route {
   const model = resolveModel(pinned, avail)
-  const role = ROLE_LIST.find(r => slotIn(setup, r)?.model === model) ?? 'code'
-  const slot = slotIn(setup, role)
-  const effort = slot?.model === model ? slot.effort : 'high'
-  return { role, model, effort, why: '', source: 'pin' }
+  const role = roleOn(setup, model)
+  const effort = (role && slotIn(setup, role)?.effort) || 'high'
+  return { role: role ?? 'code', model, effort, why: '', source: 'pin' }
 }
 
 /**
@@ -111,8 +127,10 @@ async function refreshAvailable($: any) {
 async function hold($: any, r: Route, sticky: number): Promise<Route> {
   if (r.source !== 'auto' || r.forced || sticky <= 0) return r
   const tokens = (await read($, place))?.tokens
-  const prev = family((await read($, live))?.model ?? '')
-  if (typeof tokens !== 'number' || tokens < sticky || !prev || prev === family(r.model)) return r
+  const known = await read($, latest)
+  // Each version has its own cache too, so two versions of one family count as different models.
+  const prev = sendable((await read($, live))?.model, known)
+  if (typeof tokens !== 'number' || tokens < sticky || !prev || sameModel(prev, r.model, known)) return r
   return { ...r, model: prev, held: true, wanted: r.model, tokens }
 }
 
@@ -135,17 +153,17 @@ function fromPerson(e: PromptSubmitInput) {
  */
 async function decide($: any, text: string, isCommand: boolean) {
   const cfg = await reload($)
-  const sessionModel = family(String(await $.session.model()))
+  const sessionModel = exactModel(String(await $.session.model()), null)
   // Manual only when the model was changed with /model after the session started.
   const started = await read($, base)
   if (!started && sessionModel) await update($, base, () => sessionModel)
-  const isManual = sessionModel !== '' && !!started && sessionModel !== started
+  const isManual = sessionModel !== '' && !!started && !sameModel(sessionModel, started, null)
   await update($, manual, () => (isManual ? sessionModel : null))
   if (!cfg.enabled || isManual || (await read($, paused))) return null
   const setup = activeOf(cfg)
   const avail = await read($, available)
   const pinned = await read($, pin)
-  if (pinned && MODEL_LIST.includes(pinned)) return pinRoute(setup, pinned, avail)
+  if (pinned && normalModel(pinned)) return pinRoute(setup, pinned, avail)
   if (isCommand) return null
   const previousRole = (await read($, last))?.role
   const r = classify(text, cfg.rules, setup, { previousRole })
@@ -182,28 +200,35 @@ type View = {
   pin: string | null
   base: string | null
   available: string[] | null
+  latest: Record<string, string> | null
 }
 
 /**
  * Record the model that really answered a step (the response's usage.model) as what the band
- * shows as live; returns its family, or '' when the response carried none.
+ * shows as live, and learn which version a family name stands for. Returns the model that
+ * answered when it is not the one asked for, else ''.
  */
 async function recordAnswered($: any, out: any, sent: Live): Promise<string> {
-  const answered = family(out?.usage?.model)
-  if (answered) await update($, live, () => ({ model: answered, effort: sent.effort }))
-  return answered
+  const answered = parseModel(out?.usage?.model)
+  if (!answered) return ''
+  if (answered.version && sent.model === answered.family) {
+    await update($, latest, (l: Record<string, string> | null) => ({ ...(l ?? {}), [answered.family]: answered.version }))
+  }
+  const model = exactModel(out.usage.model, null)
+  await update($, live, () => ({ model, effort: sent.effort }))
+  return sameModel(model, sent.model, await read($, latest)) ? '' : model
 }
 
 /**
  * The note a routed prompt carries for the model, never shown to the person. The system prompt
  * names the session's starting model, so without it a routed turn says it is that model.
  */
-export function modelNote(model: string, started?: string | null): string | null {
-  const name = MODEL_NAME[model]
+export function modelNote(model: string, started?: string | null, known: Record<string, string> | null = null): string | null {
+  const name = modelLabel(model, known)
   if (!name) return null
-  const was = started && MODEL_NAME[started] && started !== model ? ` The system prompt says ${MODEL_NAME[started]}: that is the session's model, and it is out of date for this turn.` : ''
+  const was = modelLabel(started, known) && !sameModel(started, model, known) ? ` The system prompt says ${modelLabel(started, known)}: that is the session's model, and it is out of date for this turn.` : ''
   const think =
-    model === 'fable'
+    family(model) === 'fable'
       ? ' Fable costs the most: write code yourself only where it needs your judgment (a core or tricky change, a subtle algorithm, a cross-cutting refactor), and call switch_model with task code before routine edits.'
       : ''
   return `Model router: you are Claude ${name} for this turn.${was} If asked which model you are, answer Claude ${name}.${think} Hand builds, test runs and app launches to the ${RUNNER_FULL} agent; it runs them on a cheaper model and reports back. If the work turns into a different kind of task, call switch_model with that task.`
@@ -257,7 +282,7 @@ async function offFable($: any, out: any, used: string) {
   const slot = slotIn(activeOf(cfg), 'code')
   if (!slot) return
   const model = resolveModel(slot.model, await read($, available))
-  if (model === 'fable') return
+  if (family(model) === 'fable') return
   await update($, switched, () => ({ model, effort: slot.effort }))
   await update($, last, (l: Route | null) => ({ role: 'code', model, effort: slot.effort, why: 'routine edits after Fable', source: 'auto' as const, switched: true }))
 }
@@ -283,8 +308,8 @@ const SWITCH_SPEC = {
 
 /** The effort the active setup gives the first role on `model`; high when no role uses it. */
 function effortFor(setup: Setup, model: string) {
-  for (const r of ROLE_LIST) if (setup[r]?.model === model) return setup[r]?.effort ?? 'high'
-  return 'high'
+  const role = roleOn(setup, model)
+  return (role && slotIn(setup, role)?.effort) || 'high'
 }
 
 /** Serve a switch_model call: apply it for the rest of the turn, or say why not. */
@@ -294,33 +319,33 @@ async function switchModel($: any, e: any): Promise<string> {
   if ((await read($, paused)) || !cfg.enabled) return 'The model router is off, so the model was not switched.'
   if (await read($, manual)) return 'The person picked the model by hand with /model, so it was not switched.'
   const pinned = await read($, pin)
-  if (pinned) return `The person pinned ${MODEL_NAME[pinned] ?? pinned} with /router, so it was not switched.`
+  if (pinned) return `The person pinned ${modelLabel(pinned, await read($, latest)) || pinned} with /router, so it was not switched.`
   const setup = activeOf(cfg)
   const task = String(e.task ?? '').toLowerCase()
   const slot = ROLE_LIST.includes(task) ? slotIn(setup, task) : null
   const asked = slot ? slot.model : String(e.model ?? '').toLowerCase()
-  if (!MODEL_LIST.includes(asked)) return 'Name a task (plan, review, hard, code, write, chores, general) or a model (fable, opus, sonnet, haiku).'
+  if (!normalModel(asked)) return 'Name a task (plan, review, hard, code, write, chores, general) or a model (fable, opus, sonnet, haiku).'
   const model = resolveModel(asked, await read($, available))
   const effort = slot ? slot.effort : effortFor(setup, model)
   const why = clean(String(e.reason ?? ''), 40)
   await update($, switched, () => ({ model, effort }))
   await update($, last, (l: Route | null) => ({ role: slot ? task : l?.role ?? 'general', model, effort, why, source: 'auto' as const, switched: true }))
-  const name = MODEL_NAME[model] ?? model
-  const fallback = model !== asked ? ` (${MODEL_NAME[asked]} is not available on this account)` : ''
+  const name = modelLabel(model, await read($, latest)) || model
+  const fallback = model !== asked ? ` (${MODEL_NAME[family(asked)]} is not available on this account)` : ''
   return `Switched to Claude ${name}${fallback}. From your next request in this turn you are Claude ${name}. The switch ends with this turn.`
 }
 
 /** Add one response's usage to the per-model tally. */
 async function count($: any, out: any) {
   const u = out?.usage
-  const fam = family(u?.model)
-  if (!fam) return
+  const id = exactModel(u?.model, null)
+  if (!id) return
   const n = (k: string) => (typeof u[k] === 'number' && u[k] > 0 ? u[k] : 0)
   await update($, tally, (t: Tally | null) => {
-    const was = t?.[fam] ?? { requests: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }
+    const was = t?.[id] ?? { requests: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }
     return {
       ...(t ?? {}),
-      [fam]: {
+      [id]: {
         requests: was.requests + 1,
         input: was.input + n('input_tokens'),
         cacheRead: was.cacheRead + n('cache_read_input_tokens'),
@@ -357,7 +382,7 @@ const LIMIT_NAME: Record<string, string> = { five_hour: '5-hour', seven_day: 'We
  */
 function status(v: View) {
   const { cfg, last: r, live: l, manual: man } = v
-  const pinned = v.pin && MODEL_LIST.includes(v.pin) ? pinRoute(activeOf(cfg), v.pin, v.available) : null
+  const pinned = v.pin && normalModel(v.pin) ? pinRoute(activeOf(cfg), v.pin, v.available) : null
   const mode: Mode = v.paused || !cfg.enabled ? 'off' : man ? 'manual' : pinned ? 'pinned' : r ? 'auto' : 'main'
   const idle = l ?? { model: v.base ?? '', effort: '' }
   const shown =
@@ -365,6 +390,7 @@ function status(v: View) {
   return {
     mode,
     model: shown.model,
+    name: modelLabel(shown.model, v.latest),
     effort: shown.effort,
     role: mode === 'auto' && r ? r.role : mode === 'pinned' && pinned ? pinned.role : '',
     why: mode === 'auto' && r?.why ? clean(r.why, 40) : '',
@@ -384,6 +410,7 @@ async function view($: any, cfg: Config): Promise<View> {
     pin: await read($, pin),
     base: await read($, base),
     available: await read($, available),
+    latest: await read($, latest),
   }
 }
 
@@ -395,13 +422,13 @@ const effortLabel = (w: string) => EFFORT_LABEL[w] ?? cap(w)
 /** The one-line route: meter, model, effort, then the task or the mode. Never wraps. */
 function routeLine(Text: any, s: ReturnType<typeof status>, showEffort = true) {
   const off = s.mode === 'off'
-  const color = off ? undefined : MODEL_COLOR[s.model] ?? 'gray'
+  const color = off ? undefined : colorOf(s.model) ?? 'gray'
   const m = meter(s.effort)
   return (
     <Text wrap="truncate-end">
       <Text color={color} dimColor={off}>{m.on}</Text>
       <Text dimColor>{m.off}</Text>
-      <Text color={color} dimColor={off} bold={!off}> {MODEL_NAME[s.model] ?? (s.model || 'Session model')}</Text>
+      <Text color={color} dimColor={off} bold={!off}> {s.name || s.model || 'Session model'}</Text>
       {s.effort && showEffort ? <Text dimColor> · {effortLabel(s.effort)}</Text> : null}
       {s.held ? <Text dimColor>{'  '}Holding</Text> : null}
       {s.switched ? <Text dimColor>{'  '}Switched</Text> : null}
@@ -446,7 +473,8 @@ async function openPane($: any, which: 'now' | 'routes') {
 const DESKTOP_PAD: Record<string, number> = { Fable: 2, Opus: 2, Sonnet: 0, Haiku: 2, Low: 3, Medium: 0, High: 3, 'X-High': 0, Max: 3 }
 function padLabel(label: string, all: readonly string[], surface: string) {
   if (surface === 'terminal') return label.padEnd(Math.max(...all.map(x => x.length)), ' ')
-  return label + '\u2007'.repeat(DESKTOP_PAD[label] ?? 0)
+  const [word = '', version] = label.split(' ')
+  return label + '\u2007'.repeat((DESKTOP_PAD[word] ?? 0) + (version && !version.includes('.') ? 2 : 0))
 }
 
 /**
@@ -508,7 +536,7 @@ async function routeSubmit($: any, e: PromptSubmitInput) {
   }
 }
 
-const USAGE = 'Use /router for the pane, /router off|on to pause or resume this session, /router fable|opus|sonnet|haiku to pin a model, /router auto to unpin.'
+const USAGE = 'Use /router for the pane, /router off|on to pause or resume this session, /router fable|opus|sonnet|haiku to pin the latest of a model, /router opus-5.5 to pin a version, /router auto to unpin.'
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -519,7 +547,7 @@ export const register: Register = on => {
     await refreshAvailable($).catch(() => {})
     await reload($).catch(() => {})
     await where($).catch(() => {})
-    const startModel = family(String(await $.session.model().catch(() => '')))
+    const startModel = exactModel(String(await $.session.model().catch(() => '')), null)
     await update($, base, () => startModel || null)
     await update($, manual, () => null)
     await update($, switched, () => null)
@@ -546,11 +574,12 @@ export const register: Register = on => {
       await update($, pin, () => null)
       return { text: 'Claude Model Router: back to automatic routing.' }
     }
-    if (MODEL_LIST.includes(arg)) {
-      await update($, pin, () => arg)
-      const used = resolveModel(arg, await read($, available))
-      const note = used === arg ? '' : ` (${MODEL_NAME[arg]} isn't available on this account)`
-      return { text: `Claude Model Router: every turn uses ${MODEL_NAME[used]}${note}. /router auto to undo.` }
+    const chosen = normalModel(arg)
+    if (chosen) {
+      await update($, pin, () => chosen)
+      const used = resolveModel(chosen, await read($, available))
+      const note = used === chosen ? '' : ` (${MODEL_NAME[family(chosen)]} isn't available on this account)`
+      return { text: `Claude Model Router: every turn uses ${modelLabel(used, await read($, latest))}${note}. /router auto to undo.` }
     }
     if (arg) return { text: `Claude Model Router: unknown option "${arg}". ${USAGE}` }
     await reload($).catch(() => {})
@@ -563,7 +592,7 @@ export const register: Register = on => {
     await routeSubmit($, e).catch(() => {}) // best effort: on any failure the prompt goes through unrouted
     // A prompt that starts a routed turn tells the model which model answers it.
     const p = e.turnId === undefined ? await read($, pending).catch(() => null) : null
-    const note = p?.route ? modelNote(resolveModel(p.route.model, await read($, available)), family(String(await $.session.model().catch(() => '')))) : null
+    const note = p?.route ? modelNote(resolveModel(p.route.model, await read($, available)), String(await $.session.model().catch(() => '')), await read($, latest)) : null
     const sent = note ? { ...e, context: [...(e.context ?? []), note] } : e
     let result: Awaited<ReturnType<typeof next>>
     try {
@@ -628,7 +657,7 @@ export const register: Register = on => {
     }
     const r = await read($, route)
     if (!r || r.turnId !== e.turnId || (await read($, paused))) {
-      const sent: Live = { model: family(e.model), effort: typeof e.effort === 'string' ? e.effort : '' }
+      const sent: Live = { model: sendable(e.model, await read($, latest)), effort: typeof e.effort === 'string' ? e.effort : '' }
       await update($, live, () => sent)
       const out = yield* next(e)
       await recordAnswered($, out, sent)
@@ -641,10 +670,10 @@ export const register: Register = on => {
     await update($, live, () => ({ model, effort: r.effort }))
     const out = yield* next({ ...e, model, effort: r.effort as any })
     // The band must show the model that answered, not the one asked for: if they differ, the answer wins.
-    const answered = await recordAnswered($, out, { model, effort: r.effort })
+    const other = await recordAnswered($, out, { model, effort: r.effort })
     await count($, out).catch(() => {})
-    if (answered && answered !== family(model)) await update($, last, (l: Route | null) => (l ? { ...l, model: answered, held: false } : l))
-    await offFable($, out, answered || model).catch(() => {})
+    if (other) await update($, last, (l: Route | null) => (l ? { ...l, model: other, held: false } : l))
+    await offFable($, out, other || model).catch(() => {})
     return out
   })
 
@@ -668,7 +697,7 @@ export const register: Register = on => {
     const row = (
       <Box paddingX={1} justifyContent="space-between" gap={2}>
         <Box gap={2} flexShrink={1} overflow="hidden">
-          <Box flexShrink={0}>{routeLine(Text, s, cols >= 48)}</Box>
+          <Box flexShrink={0}>{routeLine(Text, s, cols >= 52)}</Box>
         </Box>
         <Box gap={1} flexShrink={1} overflow="hidden" justifyContent="flex-end">
           {placeText ? (
@@ -683,7 +712,7 @@ export const register: Register = on => {
                 <Text dimColor={pl.ctx < 60} color={pl.ctx >= 60 ? ring(pl.ctx).color : undefined}> {pl.ctx}%</Text>
               </Text>
             ) : null}
-            <Button key="pin" label={pinned ? `${MODEL_NAME[resolveModel(pinned, seen.available)] ?? cap(pinned)} ▾` : 'Auto ▾'} plain onPress={() => openPane($, 'now')} />
+            <Button key="pin" label={pinned ? `${modelLabel(resolveModel(pinned, seen.available), seen.latest) || cap(pinned)} ▾` : 'Auto ▾'} plain onPress={() => openPane($, 'now')} />
             <Button key="settings" label="⚙️" plain onPress={() => openPane($, 'routes')} />
           </Box>
         </Box>
@@ -709,9 +738,17 @@ export const register: Register = on => {
     const startedOn = seen.base
     // Only models the account can pick are offered, plus the one already chosen (never changed silently).
     const avail = seen.available
-    const offered = (chosen: string | null) => MODEL_LIST.filter(v => !avail || avail.includes(v) || v === chosen)
-    // The Models rows need ~49 columns side by side; a narrower dock stacks each row in two lines.
-    const narrow = (e.props.bodyColumns ?? 60) < 50
+    // Each family's latest comes first, then its other versions.
+    const name = (m: string) => modelLabel(m, seen.latest) || m
+    const offered = (chosen: string | null) =>
+      MODEL_LIST.flatMap(f => {
+        const own = !avail || avail.includes(f) ? versionChoices(f, seen.latest) : []
+        const list = chosen && family(chosen) === f && !own.includes(chosen) ? [...own.slice(0, 1), chosen, ...own.slice(1)] : own
+        // The latest version set by its number (from the CLI) reads apart from the latest itself.
+        return list.map(value => ({ value, label: value !== f && own.includes(f) && name(value) === name(f) ? `${name(value)} fixed` : name(value) }))
+      })
+    // The Models rows need ~53 columns side by side; a narrower dock stacks each row in two lines.
+    const narrow = (e.props.bodyColumns ?? 60) < 54
 
     // Minimized on the desktop: the route alone.
     if (e.props.placement === 'widget') return routeLine(Text, s)
@@ -722,7 +759,7 @@ export const register: Register = on => {
         <Text dimColor size="caption" weight="semibold">{title.toUpperCase()}</Text>
       </Box>
     )
-    const accent = isOff ? undefined : MODEL_COLOR[s.model] ?? 'gray'
+    const accent = isOff ? undefined : colorOf(s.model) ?? 'gray'
     const m = meter(s.effort)
 
     const header = (
@@ -742,7 +779,8 @@ export const register: Register = on => {
     if (current === 'usage') {
       const counts = (await read($, tally)) ?? {}
       const usage = await $.session.usage().catch(() => null)
-      const rows = MODEL_LIST.filter(f => counts[f]?.requests)
+      const rows = Object.keys(counts)
+        .filter(f => counts[f]?.requests)
         .map(f => {
           const c = counts[f] as ModelTally
           return { f, c, total: c.input + c.cacheRead + c.cacheWrite + c.output }
@@ -762,7 +800,7 @@ export const register: Register = on => {
       )
       const line = (key: string, label: any, fraction: number, color: string, figure: string, note: string) => (
         <Box key={key} gap={1} alignItems="center">
-          <Box width={7} flexShrink={0}>{label}</Box>
+          <Box width={10} flexShrink={0}>{label}</Box>
           {solid(`${key}-bar`, fraction, color)}
           <Box width={4} flexShrink={0} justifyContent="flex-end">
             <Text weight="semibold">{figure}</Text>
@@ -780,8 +818,8 @@ export const register: Register = on => {
             {rows.length ? (
               rows.map(({ f, c, total }) => (
                 <Box key={`use-${f}`} flexDirection="column">
-                  {line(`use-${f}`, <Text color={MODEL_COLOR[f]} bold>{MODEL_NAME[f]}</Text>, sum ? total / sum : 0, MODEL_COLOR[f] ?? 'gray', `${sum ? Math.round((total / sum) * 100) : 0}%`, `${short(total)} · ${c.requests} req`)}
-                  <Box paddingLeft={8}>
+                  {line(`use-${f}`, <Text color={colorOf(f)} bold>{name(f)}</Text>, sum ? total / sum : 0, colorOf(f) ?? 'gray', `${sum ? Math.round((total / sum) * 100) : 0}%`, `${short(total)} · ${c.requests} req`)}
+                  <Box paddingLeft={11}>
                     <Text dimColor size="footnote" wrap="truncate-end">{`${short(c.cacheRead)} cached · ${short(c.input + c.cacheWrite)} new · ${short(c.output)} out`}</Text>
                   </Box>
                 </Box>
@@ -823,9 +861,9 @@ export const register: Register = on => {
 
     if (current === 'routes') {
       // One dim line when this setup names a model the account cannot use; nothing otherwise.
-      const swaps = [...new Set(ROLE_LIST.map(r => slotOf(r).model))]
-        .filter(m => MODEL_LIST.includes(m) && resolveModel(m, avail) !== m)
-        .map(m => `${MODEL_NAME[m]} isn't available on this account, so ${MODEL_NAME[resolveModel(m, avail)]} is used instead.`)
+      const swaps = [...new Set(ROLE_LIST.map(r => family(slotOf(r).model)))]
+        .filter(m => m && resolveModel(m, avail) !== m)
+        .map(m => `${MODEL_NAME[m]} isn't available on this account, so ${name(resolveModel(m, avail))} is used instead.`)
       return (
         <Box flexDirection="column">
           {header}
@@ -833,9 +871,10 @@ export const register: Register = on => {
           <Box flexDirection="column" borderStyle="round" borderDimColor paddingX={1}>
             {ROLE_LIST.map(role => {
               const slot = slotOf(role)
+              const models = offered(slot.model)
               const modelPick = (
-                <Box width={14} flexShrink={0} flexDirection="column" marginRight={1}>
-                  <Select key={`model-${role}`} options={offered(slot.model).map(v => ({ value: v, label: padLabel(MODEL_NAME[v] ?? v, MODEL_LIST.map(x => MODEL_NAME[x] ?? x), e.surface) }))} value={slot.model} onSelect={v => setSlot($, role, 'model', v)} />
+                <Box width={18} flexShrink={0} flexDirection="column" marginRight={1}>
+                  <Select key={`model-${role}`} options={models.map(o => ({ value: o.value, label: padLabel(o.label, models.map(x => x.label), e.surface) }))} value={slot.model} onSelect={v => setSlot($, role, 'model', v)} />
                 </Box>
               )
               const effortPick = (
@@ -845,7 +884,7 @@ export const register: Register = on => {
               )
               const dots = (
                 <Text>
-                  <Text color={MODEL_COLOR[slot.model]}>{meter(slot.effort).on}</Text>
+                  <Text color={colorOf(slot.model)}>{meter(slot.effort).on}</Text>
                   <Text dimColor>{meter(slot.effort).off}</Text>
                 </Text>
               )
@@ -903,7 +942,7 @@ export const register: Register = on => {
         {section('Now')}
         <Box flexDirection="column" borderStyle="round" borderColor={accent} borderDimColor={isOff} paddingX={1}>
           <Box justifyContent="space-between" gap={2}>
-            <Text color={accent} dimColor={isOff} bold size="title" weight="bold">{MODEL_NAME[s.model] ?? s.model}</Text>
+            <Text color={accent} dimColor={isOff} bold size="title" weight="bold">{s.name || s.model}</Text>
             <Text color={s.mode === 'manual' ? 'warning' : accent} dimColor={s.mode === 'main' || isOff} weight="semibold">{modeWord}</Text>
           </Box>
           <Text wrap="truncate-end">
@@ -913,12 +952,12 @@ export const register: Register = on => {
           </Text>
           {s.held && s.tokens != null ? (
             <Text dimColor size="footnote">
-              {`Staying on ${MODEL_NAME[s.model] ?? s.model} to keep its cache warm (conversation is ${Math.round(s.tokens / 1000)}k tokens).`}
+              {`Staying on ${s.name || s.model} to keep its cache warm (conversation is ${Math.round(s.tokens / 1000)}k tokens).`}
             </Text>
           ) : null}
           {s.mode === 'manual' ? (
             <Text color="warning" size="footnote" wrap="truncate-end">
-              {startedOn ? `/model ${startedOn} to resume routing` : 'Switch back with /model to resume routing'}
+              {startedOn ? `/model ${sendable(startedOn, seen.latest)} to resume routing` : 'Switch back with /model to resume routing'}
             </Text>
           ) : null}
         </Box>
@@ -928,7 +967,7 @@ export const register: Register = on => {
           <Box width={20} flexDirection="column">
             <Select
               key="use"
-              options={[{ value: 'auto', label: 'Auto' }, ...offered(pinned).map(v => ({ value: v, label: MODEL_NAME[v] }))]}
+              options={[{ value: 'auto', label: 'Auto' }, ...offered(pinned)]}
               value={pinned ?? 'auto'}
               onSelect={v => update($, pin, () => (v === 'auto' ? null : v))}
             />
@@ -956,17 +995,17 @@ export const register: Register = on => {
               <Box key={`row-${role}`} justifyContent="space-between" gap={1}>
                 <Box flexShrink={1} gap={1}>
                   <Box width={1} flexShrink={0}>
-                    <Text color={MODEL_COLOR[slot.model]}>{isNow ? '▸' : ' '}</Text>
+                    <Text color={colorOf(slot.model)}>{isNow ? '▸' : ' '}</Text>
                   </Box>
                   <Box width={9} flexShrink={0}>
                     <Text bold={isNow}>{cap(role)}</Text>
                   </Box>
-                  <Box width={8} flexShrink={0}>
-                    <Text color={isOff ? undefined : MODEL_COLOR[slot.model]} dimColor={isOff}>{MODEL_NAME[slot.model] ?? slot.model}</Text>
+                  <Box width={10} flexShrink={0}>
+                    <Text color={isOff ? undefined : colorOf(slot.model)} dimColor={isOff}>{name(slot.model)}</Text>
                   </Box>
-                  <Box width={8} flexShrink={0}>
+                  <Box width={6} flexShrink={0}>
                     <Text>
-                      <Text color={isOff ? undefined : MODEL_COLOR[slot.model]} dimColor={isOff}>{mm.on}</Text>
+                      <Text color={isOff ? undefined : colorOf(slot.model)} dimColor={isOff}>{mm.on}</Text>
                       <Text dimColor>{mm.off}</Text>
                     </Text>
                   </Box>

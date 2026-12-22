@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { ROLES, ROLE_INFO } from './core/defaults.js';
 import * as store from './core/store.js';
+import { modelLabel } from './core/models.js';
 import { clean } from './core/safe.js';
 
 const USAGE = `Usage: claude-model-router [command]
@@ -18,7 +19,9 @@ const USAGE = `Usage: claude-model-router [command]
   presets                      add the ready-made setups (default, economy, deep) you do not have yet
 
 Roles: ${ROLES.join(', ')}
-Models: fable, opus, sonnet, haiku    Efforts: low, medium, high, xhigh, max
+Models: fable, opus, sonnet, haiku (always the latest version)
+Versions, to stay on one: ${store.versionNames()}
+Efforts: low, medium, high, xhigh, max
 Only the main chat is routed: subagents are left alone, so agents that pin their own model keep it.
 `;
 
@@ -53,7 +56,7 @@ function showText() {
   const on = store.loadSetups().enabled;
   const lines = [`Setup: ${clean(store.activeName(), 40)}${on ? '' : '   (routing OFF)'}`, ''];
   for (const r of ROLES) {
-    lines.push(`${r.padEnd(8)} ${s[r].model.padEnd(8)} ${s[r].effort.padEnd(7)} ${ROLE_INFO[r]}`);
+    lines.push(`${r.padEnd(8)} ${modelLabel(s[r].model).padEnd(10)} ${s[r].effort.padEnd(7)} ${ROLE_INFO[r]}`);
   }
   return lines.join('\n') + '\n';
 }

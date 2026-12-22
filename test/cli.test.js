@@ -21,8 +21,8 @@ test('show prints seven aligned rows, general last (0.4.0: was six)', async () =
   assert.equal(code, 0);
   const rows = out.split('\n').filter(l => /^(plan|review|hard|code|write|chores|general)\s/.test(l));
   assert.equal(rows.length, 7);
-  assert.match(rows[0], /^plan\s+fable\s+xhigh/);
-  assert.match(rows[6], /^general\s+sonnet\s+medium\s+Everything else/);
+  assert.match(rows[0], /^plan\s+Fable 5\.2\s+xhigh/);
+  assert.match(rows[6], /^general\s+Sonnet 5\.6\s+medium\s+Everything else/);
 });
 
 test('show says nothing about subagent model variables', async () => {
@@ -31,7 +31,7 @@ test('show says nothing about subagent model variables', async () => {
 });
 
 test('no args without a TTY behaves like show', async () => {
-  assert.match((await run()).out, /^plan\s+fable/m);
+  assert.match((await run()).out, /^plan\s+Fable/m);
 });
 
 test('set updates the active setup', async () => {
@@ -154,7 +154,7 @@ test('L6: no picker module: show is printed with a one-line note', async () => {
     loadPicker: () => Promise.reject(new Error("Cannot find package 'ink'")),
   });
   assert.equal(code, 0);
-  assert.match(out, /^plan\s+fable/m);
+  assert.match(out, /^plan\s+Fable/m);
   assert.equal(err.trim().split('\n').length, 1);
   assert.match(err, /picker/i);
 });
@@ -168,7 +168,7 @@ test('set accepts the general role', async () => {
 
 test('an old setups.json without general gets the default general', async () => {
   fs.writeFileSync(path.join(home, 'setups.json'), JSON.stringify({ active: 'default', setups: { default: { code: { model: 'opus', effort: 'high' } } } }));
-  assert.match((await run('show')).out, /^general\s+sonnet\s+medium/m);
+  assert.match((await run('show')).out, /^general\s+Sonnet 5\.6\s+medium/m);
 });
 
 const PRESETS = JSON.parse(fs.readFileSync(new URL('../presets/setups.json', import.meta.url), 'utf8'));
@@ -258,4 +258,17 @@ test('sticky_tokens defaults to 60000, is kept on save, and an invalid value fal
   }
   fs.writeFileSync(path.join(home, 'setups.json'), JSON.stringify({ active: 'default', sticky_tokens: 120000, setups: { default: {} } }));
   assert.equal(store.stickyTokens(), 120000);
+});
+
+test('set takes a version, stores its id and shows it; an unknown version is refused', async () => {
+  for (const name of ['opus-5.5', 'claude-opus-5-5', 'Opus 5.5']) {
+    assert.equal((await run('set', 'code', name, 'high')).code, 0, name);
+    assert.deepEqual(store.activeSetup().code, { model: 'claude-opus-5-5', effort: 'high' });
+    assert.match((await run('show')).out, /^code\s+Opus 5\.5\s+high/m);
+    await run('set', 'code', 'opus');
+    assert.equal(store.activeSetup().code.model, 'opus');
+  }
+  const bad = await run('set', 'code', 'opus-9');
+  assert.equal(bad.code, 2);
+  assert.match(bad.err, /unknown model "opus-9".*opus-5\.6, opus-5\.5/);
 });

@@ -1,3 +1,4 @@
+/** `model` is a family ("opus": the latest version) or a full id ("claude-opus-5-5": that version). */
 export type RoleSetting = { model: string; effort: string }
 export type Setup = Record<string, RoleSetting>
 
@@ -44,7 +45,7 @@ export type Queued = { hash: string; route: Route }
 /** The model and effort the last main-chat request actually went out with. */
 export type Live = { model: string; effort: string }
 
-/** Requests and tokens one model family used this session. */
+/** Requests and tokens one model version used this session. */
 export type ModelTally = { requests: number; input: number; cacheRead: number; cacheWrite: number; output: number }
 export type Tally = Record<string, ModelTally>
 
@@ -68,6 +69,8 @@ declare module 'claude-code' {
       base: string | null
       /** Model families the account can pick (the /config "model" row); null when unknown. */
       available: string[] | null
+      /** Per family, the version that answered its name this session; null before any did. */
+      latest: Record<string, string> | null
       /** A model Claude switched to with switch_model; cleared when the turn ends. */
       switched: Shaped<Live | null>
       /** Per-model requests and tokens this session. */

@@ -28,6 +28,11 @@ If your account cannot use a model (Fable is not on every plan), the router uses
 down: Fable → Opus → Sonnet → Haiku (Opus falls back to Sonnet, Sonnet and Haiku to each other).
 Your setups are not rewritten; the swap happens per request, and the pane says so in one line.
 
+**Versions.** Each model shows its version (Opus 5.6). A task set to a model follows its latest
+version, so a new release is used as soon as Claude Code uses it. To stay on an older one, pick it
+in the pane or set it from the terminal (`claude-model-router set code opus-5.5`); it stays there
+until you change it.
+
 ## How it works
 
 Claude Model Router is a Claude Code mod:
@@ -42,7 +47,7 @@ Claude Model Router is a Claude Code mod:
 - **The band above the prompt** is one row:
 
   ```
-   ●●●○○ Opus · High                    my-repo | feature/login   ◔ 31%   [Auto ▾] [⚙️]
+   ●●●○○ Opus 5.6 · High                my-repo | feature/login   ◔ 31%   [Auto ▾] [⚙️]
   ```
 
   On the left, an effort meter, the model and the effort, plus a badge when routing is
@@ -76,10 +81,11 @@ Claude Model Router is a Claude Code mod:
   UX, visuals or CSS are hard work; system design ("how should we design…", "redesign") is planning.
 - **`/router`** opens a pane with three tabs:
   - **Overview**: what the current turn runs on and why, a **Use** picker (Auto or one model
-    to pin), context use, and each task's model and effort.
-  - **Models**: a model and an effort dropdown for each task in the active setup, and a setup
+    version to pin), context use, and each task's model and effort.
+  - **Models**: a model version and an effort dropdown for each task in the active setup (the first
+    entry of each model is its latest), and a setup
     picker when you have more than one. Changes save to `setups.json` right away.
-  - **Usage**: each model's share of this session as a solid bar, with its tokens and requests
+  - **Usage**: each model version's share of this session as a solid bar, with its tokens and requests
     (cached, new and output underneath), subagents included; context use; your plan's 5-hour and
     weekly limits with when they reset; and the session's cost estimate.
 
@@ -111,11 +117,11 @@ In a session:
 
 - `/router`: open the pane
 - `/router opus` (or `fable`, `sonnet`, `haiku`): pin every turn to that model, slash commands
-  included; `/router auto` unpins. Roles cannot be pinned: `/router hard` is refused.
+  included; `/router opus-5.5` pins one version; `/router auto` unpins. Roles cannot be pinned: `/router hard` is refused.
 - `/router off` / `/router on`: pause or resume routing for this session only
 
 If you switch models yourself with `/model`, Claude Model Router steps aside (the band says
-Manual) until you switch back to the model the session started on.
+Manual) until you switch back to the model and version the session started on.
 
 Only the main chat is routed. Subagents are left alone, so the router works next to agents that
 pin their own model.
@@ -125,7 +131,8 @@ From a terminal (these change `setups.json`, which every session reads at its ne
 ```bash
 claude-model-router                      # full-screen setup picker
 claude-model-router show | list
-claude-model-router set code opus high
+claude-model-router set code opus high       # the latest Opus
+claude-model-router set code opus-5.5 high   # stay on Opus 5.5
 claude-model-router save fast            # save the current setup under a name
 claude-model-router use default
 claude-model-router delete fast
@@ -221,7 +228,7 @@ to a list of entries:
 - Your own rules are plain phrases, never regular expressions, so a rules file cannot make a
   prompt hang.
 - Known limit: if a project's settings change `HOME` itself, the plugin follows it. That can
-  only change which of the four model names and five effort levels are used (values are
+  only change which of the known model versions and five effort levels are used (values are
   validated); it cannot run code, read other files, or hang.
 - Names, folder and branch names, and words quoted from a prompt are shown with control
   characters removed.
