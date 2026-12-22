@@ -1,4 +1,5 @@
 import { ROLES, SCORED_ROLES, DEFAULT_SETUP, DEFAULT_RULES } from './defaults.js';
+import { familyOf } from './models.js';
 import { clean } from './safe.js';
 
 const WHY_MAX = 40;
@@ -168,7 +169,7 @@ export function classify(prompt, rules, setup, context = {}) {
   const at = edge(AT, prompt) || PLAIN_MODEL_RE.exec(head);
   if (at) {
     const model = (at[1] || at[2]).toLowerCase();
-    const byActive = ROLES.find(r => setup[r]?.model === model);
+    const byActive = ROLES.find(r => familyOf(setup[r]?.model) === model);
     const why = at[0].trim().replace(/[\s\p{P}]+$/u, '');
     if (byActive) return route(byActive, setup, true, undefined, why);
     const byDefault = ROLES.find(r => DEFAULT_SETUP[r].model === model) || 'code';

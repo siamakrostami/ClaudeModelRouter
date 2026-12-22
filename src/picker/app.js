@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { render, Box, Text, useInput, useApp } from 'ink';
 import { ROLES, MODELS, EFFORTS, ROLE_INFO } from '../core/defaults.js';
 import * as store from '../core/store.js';
+import { familyOf, modelLabel, versionChoices } from '../core/models.js';
 import { clean } from '../core/safe.js';
 
 const h = React.createElement;
@@ -27,24 +28,24 @@ function Header({ s }) {
 function RoleTable({ s, cursor }) {
   return h(Box, { flexDirection: 'column', paddingX: 1, marginTop: 1 },
     h(Box, null,
-      h(Box, { width: 3 }), h(Box, { width: 10 }, h(Text, { color: 'gray' }, 'ROLE')),
-      h(Box, { width: 12 }, h(Text, { color: 'gray' }, 'MODEL')),
-      h(Box, { width: 16 }, h(Text, { color: 'gray' }, 'EFFORT')),
+      h(Box, { width: 3, flexShrink: 0 }), h(Box, { width: 10, flexShrink: 0 }, h(Text, { color: 'gray' }, 'ROLE')),
+      h(Box, { width: 16, flexShrink: 0 }, h(Text, { color: 'gray' }, 'MODEL')),
+      h(Box, { width: 16, flexShrink: 0 }, h(Text, { color: 'gray' }, 'EFFORT')),
       h(Text, { color: 'gray' }, 'HANDLES')),
     ...ROLES.map((r, i) => {
       const sel = i === cursor;
       const { model, effort } = s.setup[r];
       return h(Box, { key: r },
-        h(Box, { width: 3 }, h(Text, { color: 'blueBright' }, sel ? '❯' : ' ')),
-        h(Box, { width: 10 }, h(Text, { bold: sel, color: sel ? 'whiteBright' : undefined }, r)),
-        h(Box, { width: 12 }, h(Text, { color: MODEL_COLOR[model], bold: true }, sel ? `‹ ${model} ›` : `  ${model}`)),
-        h(Box, { width: 16 }, h(Text, { color: sel ? 'whiteBright' : 'gray' }, `${EFFORT_BAR(effort)} ${effort}`)),
+        h(Box, { width: 3, flexShrink: 0 }, h(Text, { color: 'blueBright' }, sel ? '❯' : ' ')),
+        h(Box, { width: 10, flexShrink: 0 }, h(Text, { bold: sel, color: sel ? 'whiteBright' : undefined }, r)),
+        h(Box, { width: 16, flexShrink: 0 }, h(Text, { color: MODEL_COLOR[familyOf(model)], bold: true }, sel ? `‹ ${modelLabel(model)} ›` : `  ${modelLabel(model)}`)),
+        h(Box, { width: 16, flexShrink: 0 }, h(Text, { color: sel ? 'whiteBright' : 'gray' }, `${EFFORT_BAR(effort)} ${effort}`)),
         h(Text, { color: 'gray', wrap: 'truncate' }, ROLE_INFO[r]));
     }));
 }
 
 function Footer({ mode, input, s, listCursor, toast }) {
-  const key = (k, label) => h(Text, null, h(Text, { color: 'blueBright', bold: true }, k), h(Text, { color: 'gray' }, ` ${label}   `));
+  const key = (k, label) => h(Text, null, h(Text, { color: 'blueBright', bold: true }, k), h(Text, { color: 'gray' }, ` ${label}  `));
   let body;
   if (mode === 'save') {
     body = h(Text, null, h(Text, { color: 'gray' }, 'Save setup as: '), h(Text, { color: 'whiteBright' }, clean(input, 40)), h(Text, { color: 'blueBright' }, '█'),
@@ -57,8 +58,8 @@ function Footer({ mode, input, s, listCursor, toast }) {
         h(Text, { color: n === s.active ? 'blueBright' : undefined, bold: i === listCursor }, clean(n, 40)),
         n === s.active ? h(Text, { color: 'gray' }, '  (active)') : null)));
   } else {
-    body = h(Text, null, key('↑↓', 'role'), key('←→', 'model'), key('e', 'effort'), key('s', 'save'), key('l', 'load'),
-      key('d', 'delete'), key('t', 'on/off'), key('q', 'quit'));
+    body = h(Text, null, key('↑↓', 'role'), key('←→', 'model'), key('v', 'ver'), key('e', 'effort'), key('s', 'save'), key('l', 'load'),
+      key('d', 'del'), key('t', 'on/off'), key('q', 'quit'));
   }
   return h(Box, { flexDirection: 'column', paddingX: 1, marginTop: 1 },
     body,
@@ -114,8 +115,9 @@ function App() {
     if (ch === 'q' || key.escape || (key.ctrl && ch === 'c')) { exit(); return; }
     if (key.upArrow || ch === 'k') setCursor(i => (i + ROLES.length - 1) % ROLES.length);
     else if (key.downArrow || ch === 'j') setCursor(i => (i + 1) % ROLES.length);
-    else if (key.rightArrow) act(() => store.setRole(role, cycle(MODELS, cur.model, 1)));
-    else if (key.leftArrow) act(() => store.setRole(role, cycle(MODELS, cur.model, -1)));
+    else if (key.rightArrow) act(() => store.setRole(role, cycle(MODELS, familyOf(cur.model), 1)));
+    else if (key.leftArrow) act(() => store.setRole(role, cycle(MODELS, familyOf(cur.model), -1)));
+    else if (ch === 'v') act(() => store.setRole(role, cycle(versionChoices(familyOf(cur.model)), cur.model, 1)));
     else if (ch === 'e') act(() => store.setRole(role, cur.model, cycle(EFFORTS, cur.effort, 1)));
     else if (ch === 'E') act(() => store.setRole(role, cur.model, cycle(EFFORTS, cur.effort, -1)));
     else if (ch === 's') { setMode('save'); setInput(''); setToast(null); }

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ROLES, MODELS, EFFORTS, DEFAULT_SETUP, DEFAULT_RULES, DEFAULT_STICKY_TOKENS, stickyOf } from './defaults.js';
+import { normalModel, storedModel, VERSIONS } from './models.js';
 import { clean, isSetupName } from './safe.js';
 
 /**
@@ -99,7 +100,7 @@ function filled(setup) {
   for (const r of ROLES) {
     const s = isObj(setup) && Object.hasOwn(setup, r) && isObj(setup[r]) ? setup[r] : {};
     out[r] = {
-      model: MODELS.includes(s.model) ? s.model : DEFAULT_SETUP[r].model,
+      model: storedModel(s.model) ?? DEFAULT_SETUP[r].model,
       effort: EFFORTS.includes(s.effort) ? s.effort : DEFAULT_SETUP[r].effort,
     };
   }
@@ -115,13 +116,17 @@ export function activeName() {
   return loadSetups().active;
 }
 
+/** Every version as `set` takes it: opus-5.6, opus-5.5, ... */
+export const versionNames = () => MODELS.flatMap(m => VERSIONS[m].map(v => `${m}-${v}`)).join(', ');
+
 export function setRole(role, model, effort) {
   if (!ROLES.includes(role)) throw new Error(`unknown role "${clean(role, 40)}" (roles: ${ROLES.join(', ')})`);
-  if (!MODELS.includes(model)) throw new Error(`unknown model "${clean(model, 40)}" (models: ${MODELS.join(', ')})`);
+  const chosen = normalModel(model);
+  if (!chosen) throw new Error(`unknown model "${clean(model, 40)}" (models: ${MODELS.join(', ')} for the latest, or a version: ${versionNames()})`);
   if (effort !== undefined && !EFFORTS.includes(effort)) throw new Error(`unknown effort "${clean(effort, 40)}" (efforts: ${EFFORTS.join(', ')})`);
   const d = loadSetups();
   const s = filled(d.setups[d.active]);
-  s[role] = { model, effort: effort ?? s[role].effort };
+  s[role] = { model: chosen, effort: effort ?? s[role].effort };
   d.setups[d.active] = s;
   saveSetups(d);
 }

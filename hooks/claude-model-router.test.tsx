@@ -98,7 +98,7 @@ test('the band and the pane draw every state on terminal and desktop', async ($:
   for (const surface of SURFACES) {
     // before any prompt: the model the session started on, no effort yet
     let band = await $.ui.mount({ ...BAND, surface })
-    expect(await route(band)).toBe('○○○○○ Fable')
+    expect(await route(band)).toBe('○○○○○ Fable 5')
     expect(await band.find({ key: 'pin' })).toBeDefined()
     expect(await band.find({ key: 'settings' })).toBeDefined()
     await band.unmount()
@@ -106,13 +106,13 @@ test('the band and the pane draw every state on terminal and desktop', async ($:
     // a routed prompt: only the model and effort show, never the task
     await $.prompt.submit({ text: 'debug the crash in the parser' })
     band = await $.ui.mount({ ...BAND, surface })
-    expect(await route(band)).toBe('●●●○○ Opus · High')
+    expect(await route(band)).toBe('●●●○○ Opus 5.6 · High')
     expect(await band.find({ type: 'Text', text: /Hard|Plan|Chores|Main/ })).toBeUndefined()
     await band.unmount()
 
     // a narrow band drops the effort word and keeps the dropdown
     band = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 40 }, surface })
-    expect(await route(band)).toBe('●●●○○ Opus')
+    expect(await route(band)).toBe('●●●○○ Opus 5.6')
     expect(await band.find({ key: 'pin' })).toBeDefined()
     await band.unmount()
 
@@ -123,11 +123,11 @@ test('the band and the pane draw every state on terminal and desktop', async ($:
     let pane = await $.ui.mount({ ...PANE, surface })
     await pane.select({ key: 'use', value: 'haiku' })
     await $.prompt.submit({ text: 'debug the crash in the parser' })
-    expect(await route(band)).toBe('●○○○○ Haiku · Low  Pinned')
-    expect((await band.find({ key: 'pin' }))?.text).toBe('Haiku ▾')
+    expect(await route(band)).toBe('●○○○○ Haiku 5.5 · Low  Pinned')
+    expect((await band.find({ key: 'pin' }))?.text).toBe('Haiku 5.5 ▾')
     await pane.select({ key: 'use', value: 'auto' })
     await $.prompt.submit({ text: 'debug the crash in the parser' })
-    expect(await route(band)).toBe('●●●○○ Opus · High')
+    expect(await route(band)).toBe('●●●○○ Opus 5.6 · High')
     await band.unmount()
     await pane.unmount()
 
@@ -166,7 +166,7 @@ test('before the first turn, a session started on Opus shows Opus with no effort
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   for (const surface of SURFACES) {
     const band = await $.ui.mount({ ...BAND, surface })
-    expect(await route(band)).toBe('○○○○○ Opus')
+    expect(await route(band)).toBe('○○○○○ Opus 5')
     await band.unmount()
   }
 })
@@ -176,7 +176,7 @@ test('a session that starts on Opus routes normally', async ($: any, on: any) =>
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await $.prompt.submit({ text: 'rename foo to bar' })
   const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await route(band)).toBe('●○○○○ Haiku · Low')
+  expect(await route(band)).toBe('●○○○○ Haiku 5.5 · Low')
   await band.unmount()
 })
 
@@ -193,7 +193,7 @@ test('a /model switch shows as Manual', async ($: any, on: any) => {
 
     const pane = await $.ui.mount({ ...PANE, surface })
     expect(await pane.find({ type: 'Text', text: 'Manual' })).toBeDefined()
-    expect(await pane.find({ type: 'Text', text: /\/model fable to resume/ })).toBeDefined()
+    expect(await pane.find({ type: 'Text', text: /\/model claude-fable-5 to resume/ })).toBeDefined()
     await pane.unmount()
   }
 })
@@ -258,7 +258,7 @@ test('notifications, schedules and meta prompts are not classified', async ($: a
   expect(sent.map(s => s.model)).toEqual(['opus', 'claude-fable-5', 'claude-fable-5', 'claude-fable-5'])
   // the band keeps showing the person's own last route
   const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await route(band)).toBe('●●●○○ Opus · High')
+  expect(await route(band)).toBe('●●●○○ Opus 5.6 · High')
   await band.unmount()
   await turn($, 'rename foo to bar', 't4', { origin: { kind: 'composer' } })
   expect(sent[4]?.model).toBe('haiku')
@@ -283,8 +283,8 @@ test('/router off, on, auto, a model pin, and an unknown argument', async ($: an
   await turn($, 'rename foo to bar', 't3')
   expect(sent[2]).toEqual({ model: 'opus', effort: 'high', agentId: undefined })
   band = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await route(band)).toBe('●●●○○ Opus · High  Pinned')
-  expect((await band.find({ key: 'pin' }))?.text).toBe('Opus ▾')
+  expect(await route(band)).toBe('●●●○○ Opus 5.6 · High  Pinned')
+  expect((await band.find({ key: 'pin' }))?.text).toBe('Opus 5.6 ▾')
   await band.unmount()
 
   expect((await $.command.run({ command: 'router', args: 'auto' })).text).toMatch(/automatic/)
@@ -637,6 +637,14 @@ test('I4: a new submit replaces the pending route', async ($: any, on: any) => {
 const ALL = ['default', 'sonnet', 'opus', 'haiku', 'fable', 'best', 'sonnet[1m]', 'opus[1m]', 'fable[1m]', 'opusplan']
 const NO_FABLE = ALL.filter(o => !o.includes('fable'))
 
+// each family's latest, then its other versions, as the pickers list them
+const FABLES = ['fable', 'claude-fable-5-1', 'claude-fable-5']
+const OTHERS = [
+  ...['opus', 'claude-opus-5-5', 'claude-opus-5', 'claude-opus-4-8', 'claude-opus-4-7', 'claude-opus-4-6'],
+  ...['sonnet', 'claude-sonnet-5-5', 'claude-sonnet-5', 'claude-sonnet-4-6'],
+  ...['haiku', 'claude-haiku-4-5'],
+]
+
 async function optionsOf(pane: any, key: string) {
   return ((await pane.find({ key }))?.props.options as any[]).map(o => o.value)
 }
@@ -648,15 +656,15 @@ test('an account without Fable: plan runs on Opus, and the pane says so in one l
   expect(sent[0]).toEqual({ model: 'opus', effort: 'xhigh', agentId: undefined })
   for (const surface of SURFACES) {
     const band = await $.ui.mount({ ...BAND, surface })
-    expect(await route(band)).toBe('●●●●○ Opus · X-High')
+    expect(await route(band)).toBe('●●●●○ Opus 5.6 · X-High')
     await band.unmount()
     const pane = await $.ui.mount({ ...PANE, surface })
-    expect(await optionsOf(pane, 'use')).toEqual(['auto', 'opus', 'sonnet', 'haiku'])
+    expect(await optionsOf(pane, 'use')).toEqual(['auto', ...OTHERS])
     await pane.press({ key: 'tab-routes' })
     // the selected Fable stays in its own dropdown so nothing changes silently; others drop it
-    expect(await optionsOf(pane, 'model-plan')).toEqual(['fable', 'opus', 'sonnet', 'haiku'])
-    expect(await optionsOf(pane, 'model-code')).toEqual(['opus', 'sonnet', 'haiku'])
-    expect((await pane.find({ type: 'Text', text: /available/ }))?.text).toBe("Fable isn't available on this account, so Opus is used instead.")
+    expect(await optionsOf(pane, 'model-plan')).toEqual(['fable', ...OTHERS])
+    expect(await optionsOf(pane, 'model-code')).toEqual(OTHERS)
+    expect((await pane.find({ type: 'Text', text: /available/ }))?.text).toBe("Fable isn't available on this account, so Opus 5.6 is used instead.")
     await pane.press({ key: 'tab-now' })
     await pane.unmount()
   }
@@ -668,9 +676,9 @@ test('an account with Fable: Fable plans, every model is offered, no extra line'
   await turn($, 'Plan the migration to the new API', 't1')
   expect(sent[0]).toEqual({ model: 'fable', effort: 'xhigh', agentId: undefined })
   const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await optionsOf(pane, 'use')).toEqual(['auto', 'fable', 'opus', 'sonnet', 'haiku'])
+  expect(await optionsOf(pane, 'use')).toEqual(['auto', ...FABLES, ...OTHERS])
   await pane.press({ key: 'tab-routes' })
-  expect(await optionsOf(pane, 'model-code')).toEqual(['fable', 'opus', 'sonnet', 'haiku'])
+  expect(await optionsOf(pane, 'model-code')).toEqual([...FABLES, ...OTHERS])
   expect(await pane.find({ type: 'Text', text: /available/ })).toBeUndefined()
   await pane.unmount()
 })
@@ -697,12 +705,12 @@ test('a pin, #plan and @fable on an account without Fable all go to Opus', async
   await turn($, 'rename foo to bar', 't3')
   expect(sent.map(s => s.model)).toEqual(['opus', 'opus', 'opus'])
   const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await route(band)).toMatch(/^●+○* Opus · \S+ {2}Pinned$/)
-  expect((await band.find({ key: 'pin' }))?.text).toBe('Opus ▾')
+  expect(await route(band)).toMatch(/^●+○* Opus 5\.6 · \S+ {2}Pinned$/)
+  expect((await band.find({ key: 'pin' }))?.text).toBe('Opus 5.6 ▾')
   await band.unmount()
   const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
   // the pinned Fable stays listed so the picker shows what was chosen
-  expect(await optionsOf(pane, 'use')).toEqual(['auto', 'fable', 'opus', 'sonnet', 'haiku'])
+  expect(await optionsOf(pane, 'use')).toEqual(['auto', 'fable', ...OTHERS])
   await pane.unmount()
 })
 
@@ -758,7 +766,7 @@ test('below sticky_tokens the model switches, with no Holding', async ($: any, o
   await turn($, 'rename foo to bar', 't2')
   expect(sent.map(s => s.model)).toEqual(['opus', 'haiku'])
   const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await route(band)).toBe('●○○○○ Haiku · Low')
+  expect(await route(band)).toBe('●○○○○ Haiku 5.5 · Low')
   await band.unmount()
   const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await pane.find({ type: 'Text', text: /cache warm/ })).toBeUndefined()
@@ -773,10 +781,10 @@ test('at sticky_tokens an automatic route holds the previous model with the chos
   expect(sent.map(s => `${s.model}/${s.effort}`)).toEqual(['opus/high', 'opus/low'])
   for (const surface of SURFACES) {
     const band = await $.ui.mount({ ...BAND, surface })
-    expect(await route(band)).toBe('●○○○○ Opus · Low  Holding')
+    expect(await route(band)).toBe('●○○○○ Opus 5.6 · Low  Holding')
     await band.unmount()
     const pane = await $.ui.mount({ ...PANE, surface })
-    expect((await pane.find({ type: 'Text', text: /cache warm/ }))?.text).toBe('Staying on Opus to keep its cache warm (conversation is 120k tokens).')
+    expect((await pane.find({ type: 'Text', text: /cache warm/ }))?.text).toBe('Staying on Opus 5.6 to keep its cache warm (conversation is 120k tokens).')
     await pane.unmount()
   }
 })
@@ -846,11 +854,11 @@ test('a routed prompt tells the model which model answers it; an unrouted one sa
   const { notes } = engine(on) // the session runs on Fable
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await $.prompt.submit({ text: 'rename foo to bar' }) // routes to Haiku
-  expect(notes[0]).toEqual([expect.stringContaining('you are Claude Haiku for this turn')])
-  expect(notes[0]?.[0]).toContain('The system prompt says Fable')
-  await $.prompt.submit({ text: '#plan the migration' }) // routes to Fable, the session's own model
-  expect(notes[1]?.[0]).toContain('you are Claude Fable for this turn')
-  expect(notes[1]?.[0]).not.toContain('out of date')
+  expect(notes[0]).toEqual([expect.stringContaining('you are Claude Haiku 5.5 for this turn')])
+  expect(notes[0]?.[0]).toContain('The system prompt says Fable 5:')
+  await $.prompt.submit({ text: '#plan the migration' }) // routes to the latest Fable, not the session's Fable 5
+  expect(notes[1]?.[0]).toContain('you are Claude Fable 5.2 for this turn')
+  expect(notes[1]?.[0]).toContain('The system prompt says Fable 5:')
   await $.command.run({ command: 'router', args: 'off' })
   await $.prompt.submit({ text: 'rename foo to bar' })
   expect(notes[2]).toBeUndefined()
@@ -904,7 +912,7 @@ test('a switch to a model the account lacks falls back and says so', async ($: a
   await $.prompt.submit({ text: 'rename foo to bar' })
   await $.turn.start({ text: 'rename foo to bar', turnId: 't1' })
   const r = await $.tool.call({ tool: SWITCH, model: 'fable', reason: 'x' })
-  expect(String(r.result ?? r.text)).toContain('Claude Opus (Fable is not available')
+  expect(String(r.result ?? r.text)).toContain('Claude Opus 5.6 (Fable is not available')
   await step($, 't1')
   expect(sent[0]?.model).toBe('opus')
 })
@@ -931,10 +939,10 @@ test('the Usage tab shows each model with a bar, its tokens and requests', async
   for (const surface of SURFACES) {
     const pane = await $.ui.mount({ ...PANE, surface })
     await pane.press({ key: 'tab-usage' })
-    for (const text of ['Haiku', '100%', '8.4k · 2 req', '6.0k cached · 2.0k new · 400 out']) {
+    for (const text of ['Haiku 5.5', '100%', '8.4k · 2 req', '6.0k cached · 2.0k new · 400 out']) {
       expect([surface, text, !!(await pane.find({ type: 'Text', text }))]).toEqual([surface, text, true])
     }
-    expect(await pane.find({ key: 'use-haiku-bar' })).toBeDefined()
+    expect(await pane.find({ key: 'use-claude-haiku-5-5-bar' })).toBeDefined()
     await pane.unmount()
   }
 })
@@ -979,4 +987,97 @@ test('Fable may write code, and after three editing steps in a turn the rest mov
   await $.turn.complete({ turnId: 't1', reason: 'answer', answer: '', durationMs: 1, isAborted: false })
   await turn($, 'plan the rollout', 't2')
   expect(sent.at(-1)?.model).toBe('fable')
+})
+
+// ---- 0.8.0: model versions ----
+
+const setupWith = (roles: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ [SETUPS]: JSON.stringify({ active: 'default', ...extra, setups: { default: roles } }) })
+
+test('a version picked in the Models tab is saved, sent and shown; the latest goes back to the name', async ($: any, on: any) => {
+  const { files, sent } = engine(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  for (const surface of SURFACES) {
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'tab-routes' })
+    const labels = ((await pane.find({ key: 'model-hard' }))?.props.options as any[]).map(o => o.label.trim().replace(/\u2007+$/, ''))
+    expect(labels.slice(3, 6)).toEqual(['Opus 5.6', 'Opus 5.5', 'Opus 5'])
+    await pane.select({ key: 'model-hard', value: 'claude-opus-5-5' })
+    expect(JSON.parse(files[SETUPS] ?? '{}').setups.default.hard).toEqual({ model: 'claude-opus-5-5', effort: 'high' })
+    await turn($, 'debug the crash in the parser', `a-${surface}`)
+    expect(sent.at(-1)).toEqual({ model: 'claude-opus-5-5', effort: 'high', agentId: undefined })
+    const band = await $.ui.mount({ ...BAND, surface })
+    expect(await route(band)).toBe('●●●○○ Opus 5.5 · High')
+    await band.unmount()
+    await pane.select({ key: 'model-hard', value: 'opus' })
+    await turn($, 'debug the crash in the parser', `b-${surface}`)
+    expect(sent.at(-1)?.model).toBe('opus')
+    await pane.press({ key: 'tab-now' })
+    await pane.unmount()
+  }
+})
+
+test('/router pins a version, and refuses one that does not exist', async ($: any, on: any) => {
+  const { sent } = engine(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect((await $.command.run({ command: 'router', args: 'opus-5.5' })).text).toMatch(/every turn uses Opus 5\.5\./)
+  await turn($, 'rename foo to bar', 't1')
+  expect(sent[0]).toEqual({ model: 'claude-opus-5-5', effort: 'high', agentId: undefined })
+  expect((await $.command.run({ command: 'router', args: 'opus-9' })).text).toMatch(/unknown option "opus-9"/)
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await band.find({ key: 'pin' }))?.text).toBe('Opus 5.5 ▾')
+  await band.unmount()
+})
+
+test('the latest shows the version that really answered, even one newer than this router knows', async ($: any, on: any) => {
+  const { sent } = engine(on, { answered: 'claude-opus-5-7' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await turn($, 'debug the crash in the parser', 't1')
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await route(band)).toBe('●●●○○ Opus 5.7 · High')
+  await band.unmount()
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await pane.press({ key: 'tab-routes' })
+  expect((await optionsOf(pane, 'model-hard')).slice(3, 6)).toEqual(['opus', 'claude-opus-5-6', 'claude-opus-5-5'])
+  await pane.unmount()
+  await turn($, 'debug the crash in the parser', 't2')
+  expect(sent[1]?.model).toBe('opus')
+})
+
+test('a long conversation holds the exact version, since each version has its own cache', async ($: any, on: any) => {
+  const files = setupWith({ hard: { model: 'claude-opus-5-5', effort: 'high' }, code: { model: 'opus', effort: 'medium' } })
+  const { sent } = engine(on, { tokens: 120000, files })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await turn($, 'debug the crash in the parser', 't1')
+  await turn($, 'implement the trips endpoint', 't2') // code is on the latest Opus: holds 5.5
+  expect(sent.map(s => `${s.model}/${s.effort}`)).toEqual(['claude-opus-5-5/high', 'claude-opus-5-5/medium'])
+})
+
+test('/model to another version of the same family shows as Manual', async ($: any, on: any) => {
+  const { current, sent } = engine(on, { model: 'claude-opus-5-6[1m]' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await turn($, 'rename foo to bar', 't1')
+  expect(sent[0]?.model).toBe('haiku')
+  current.model = 'claude-opus-5-5'
+  await $.prompt.submit({ text: 'rename foo to bar' })
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await pane.find({ type: 'Text', text: /\/model opus to resume/ })).toBeDefined()
+  await pane.unmount()
+})
+
+test('a version saved in setups.json that is not known runs as the latest of its family', async ($: any, on: any) => {
+  const { sent } = engine(on, { files: setupWith({ hard: { model: 'claude-opus-9-9', effort: 'low' }, chores: { model: 'claude-opus-5-5; rm', effort: 'low' } }) })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await turn($, 'debug the crash in the parser', 't1')
+  await turn($, 'rename foo to bar', 't2')
+  expect(sent.map(s => s.model)).toEqual(['opus', 'haiku'])
+})
+
+test('the newest version set by its number reads "fixed" beside the latest', async ($: any, on: any) => {
+  engine(on, { files: setupWith({ hard: { model: 'claude-opus-5-6', effort: 'high' } }) })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await pane.press({ key: 'tab-routes' })
+  const options = (await pane.find({ key: 'model-hard' }))?.props.options as any[]
+  expect(options.slice(3, 5).map(o => [o.value, o.label.trim()])).toEqual([['opus', 'Opus 5.6'], ['claude-opus-5-6', 'Opus 5.6 fixed']])
+  await pane.unmount()
 })

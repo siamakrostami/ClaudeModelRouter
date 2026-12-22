@@ -1,9 +1,10 @@
 import { DEFAULT_RULES, DEFAULT_SETUP, EFFORTS, MODELS, ROLES, SCORED_ROLES, stickyOf } from '../src/core/defaults.js'
+import { familyOf, storedModel } from '../src/core/models.js'
 import { isSetupName } from '../src/core/safe.js'
 
 import type { Config, Setup } from '../types'
 
-export const MODEL_COLOR: Record<string, string> = {
+const MODEL_COLOR: Record<string, string> = {
   fable: '#C084FC',
   opus: '#F59E0B',
   sonnet: '#22D3EE',
@@ -14,9 +15,8 @@ export const ROLE_LIST: readonly string[] = ROLES
 export const MODEL_LIST: readonly string[] = MODELS
 export const EFFORT_LIST: readonly string[] = EFFORTS
 
-export function family(model: string | undefined) {
-  return /(fable|opus|sonnet|haiku)/i.exec(model ?? '')?.[1]?.toLowerCase() ?? ''
-}
+/** A model's colour, from its family; undefined when it names none. */
+export const colorOf = (model: string): string | undefined => MODEL_COLOR[familyOf(model)]
 
 /** Effort as dots; an unknown or empty effort shows an empty meter. */
 export function meter(effort: string) {
@@ -31,7 +31,7 @@ function fill(setup: any): Setup {
   for (const r of ROLE_LIST) {
     const s = isObj(setup) && Object.hasOwn(setup, r) && isObj(setup[r]) ? setup[r] : {}
     out[r] = {
-      model: MODEL_LIST.includes(s.model) ? s.model : (DEFAULT_SETUP as any)[r].model,
+      model: storedModel(s.model) ?? (DEFAULT_SETUP as any)[r].model,
       effort: EFFORT_LIST.includes(s.effort) ? s.effort : (DEFAULT_SETUP as any)[r].effort,
     }
   }
